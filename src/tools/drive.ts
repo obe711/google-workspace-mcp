@@ -1,6 +1,9 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { google } from "googleapis";
 import { z } from "zod";
+import { writeFile, mkdir } from "node:fs/promises";
+import { join, dirname, resolve } from "node:path";
+import { tmpdir } from "node:os";
 import { createAuthClient, getDefaultUserEmail } from "../auth.js";
 import { truncate, formatFileSize } from "../utils.js";
 
@@ -27,6 +30,28 @@ const GOOGLE_DOC_EXPORT_MAP: Record<
     exportMimeType: "image/svg+xml",
     label: "Google Drawing",
   },
+};
+
+/**
+ * Binary export targets for Google-native files (used by download_file).
+ */
+const NATIVE_EXPORT_BINARY_MAP: Record<string, string> = {
+  "application/vnd.google-apps.document":
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  "application/vnd.google-apps.spreadsheet":
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  "application/vnd.google-apps.presentation":
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  "application/vnd.google-apps.drawing": "image/png",
+};
+
+const EXPORT_EXTENSION_MAP: Record<string, string> = {
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document":
+    ".docx",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": ".xlsx",
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation":
+    ".pptx",
+  "image/png": ".png",
 };
 
 /**
@@ -249,6 +274,109 @@ export function registerDriveTools(server: McpServer): void {
             {
               type: "text" as const,
               text: `Error reading file: ${message}`,
+            },
+          ],
+          isError: true,
+        };
+      }
+    }
+  );
+
+  // ── download_file ─────────────────────────────────────────────────
+  server.tool(
+    "download_file",
+    "Download any Drive file (including binary files like .xlsx, .pdf, images) " +
+      "to the local filesystem and return the saved path. " +
+      "Google-native files (Docs/Sheets/Slides) are exported to their Office equivalent " +
+      "(.docx/.xlsx/.pptx) unless exportMimeType is given.",
+    {
+      userEmail: z
+        .string()
+        .email()
+        .optional()
+        .describe("Email address of the user who owns the file (defaults to GW_USER_EMAIL)"),
+      fileId: z
+        .string()
+        .describe("Google Drive file ID (from search_drive_files results)"),
+      savePath: z
+        .string()
+        .optional()
+        .describe(
+          "Absolute path to save the file to. Defaults to a temp directory using the Drive file name."
+        ),
+      exportMimeType: z
+        .string()
+        .optional()
+        .describe(
+          "For Google-native files only: MIME type to export as. Ignored for regular files."
+        ),
+    },
+    async ({ userEmail, fileId, savePath, exportMimeType }) => {
+      try {
+        const resolvedEmail = userEmail || getDefaultUserEmail();
+        const auth = createAuthClient(resolvedEmail);
+        const drive = google.drive({ version: "v3", auth });
+
+        const meta = await drive.files.get({
+          fileId,
+          fields: "id,name,mimeType,size",
+          supportsAllDrives: true,
+        });
+        const { mimeType, name } = meta.data;
+
+        let data: ArrayBuffer;
+        let effectiveName = name || fileId;
+
+        if (mimeType?.startsWith("application/vnd.google-apps.")) {
+          const exportTarget =
+            exportMimeType || NATIVE_EXPORT_BINARY_MAP[mimeType];
+          if (!exportTarget) {
+            return {
+              content: [
+                {
+                  type: "text" as const,
+                  text: `Cannot download: ${mimeType} has no binary export format. Pass exportMimeType explicitly.`,
+                },
+              ],
+              isError: true,
+            };
+          }
+          const exported = await drive.files.export(
+            { fileId, mimeType: exportTarget },
+            { responseType: "arraybuffer" }
+          );
+          data = exported.data as ArrayBuffer;
+          const ext = EXPORT_EXTENSION_MAP[exportTarget];
+          if (ext && !effectiveName.endsWith(ext)) effectiveName += ext;
+        } else {
+          const downloaded = await drive.files.get(
+            { fileId, alt: "media", supportsAllDrives: true },
+            { responseType: "arraybuffer" }
+          );
+          data = downloaded.data as ArrayBuffer;
+        }
+
+        const target = savePath
+          ? resolve(savePath)
+          : join(tmpdir(), "gw-downloads", effectiveName);
+        await mkdir(dirname(target), { recursive: true });
+        await writeFile(target, Buffer.from(data));
+
+        const text =
+          `Downloaded: ${effectiveName}\n` +
+          `Type: ${mimeType}\n` +
+          `Size: ${formatFileSize(String(Buffer.from(data).length))}\n` +
+          `Saved to: ${target}`;
+        return { content: [{ type: "text" as const, text }] };
+      } catch (error: unknown) {
+        const message =
+          error instanceof Error ? error.message : String(error);
+        console.error(`[download_file] Error: ${message}`);
+        return {
+          content: [
+            {
+              type: "text" as const,
+              text: `Error downloading file: ${message}`,
             },
           ],
           isError: true,
