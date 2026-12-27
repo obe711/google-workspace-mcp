@@ -1,4 +1,13 @@
-import "dotenv/config";
+import { config as loadEnv } from "dotenv";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
+
+// Load .env from the repo root (next to build/), not from process.cwd(),
+// since MCP clients spawn this server from arbitrary working directories.
+loadEnv({
+  path: join(dirname(fileURLToPath(import.meta.url)), "..", ".env"),
+  quiet: true, // dotenv's banner goes to stdout, which corrupts MCP stdio framing
+});
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { registerGmailTools } from "./tools/gmail.js";
