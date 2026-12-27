@@ -6,3 +6,4 @@ gcp-oauth.keys.json
 .env
 *.pem
 CLAUDE.md
+.DS_Store
