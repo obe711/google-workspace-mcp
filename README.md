@@ -113,7 +113,7 @@ npm run build
 
 ### 1. Register the MCP server
 
-Add the server to your Claude Code MCP config (project-level `.mcp.json` or global `~/.claude/mcp.json`):
+Add the server to your Claude Code MCP config (project-level `.mcp.json` or user-level via `claude mcp add --scope user google-workspace -- node /absolute/path/to/google-workspace-mcp/build/index.js`):
 
 ```json
 {

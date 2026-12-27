@@ -8,6 +8,8 @@ loadEnv({
   path: join(dirname(fileURLToPath(import.meta.url)), "..", ".env"),
   quiet: true, // dotenv's banner goes to stdout, which corrupts MCP stdio framing
 });
+// Load .env from the project root (one level above build/), regardless of process cwd
+// loadEnv({ path: resolve(dirname(fileURLToPath(import.meta.url)), "..", ".env"), quiet: true });
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { registerGmailTools } from "./tools/gmail.js";
